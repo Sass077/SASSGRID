@@ -1,0 +1,6 @@
+-- Voir votre script de l'étape 1 (déjà exécuté). Fichier conservé pour mémoire.
+-- Requêtes utiles pour les tests :
+-- SELECT * FROM utilisateurs;
+-- SELECT * FROM inventaire WHERE utilisateur_id = 1;
+-- SELECT * FROM configurations;
+-- SELECT * FROM combats ORDER BY id DESC;
