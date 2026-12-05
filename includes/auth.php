@@ -1,8 +1,28 @@
 <?php
 // includes/auth.php — session, helpers et protection des pages
-define('BASE', '/sassgrid');          // dossier du projet dans htdocs
+$__cfg = require __DIR__ . '/config.php';
+define('BASE', $__cfg['base']);   // réglé dans config.php
 session_start();
+jetonCsrf();
 require_once __DIR__ . '/db.php';
+
+function jetonCsrf(): string {
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf_token'];
+}
+
+function renouvelerJetonCsrf(): void {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+function verifierJetonCsrf($token): bool {
+    return is_string($token)
+        && isset($_SESSION['csrf_token'])
+        && is_string($_SESSION['csrf_token'])
+        && hash_equals($_SESSION['csrf_token'], $token);
+}
 
 function estConnecte(): bool {
     return isset($_SESSION['user_id']);

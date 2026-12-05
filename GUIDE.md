@@ -1,23 +1,42 @@
-# SYNTRA – Guide détaillé des étapes 2 à 6
+# SYNTRA – Projet complet (étapes 2 à 6 + design spatial 3D)
+
+## Nouveautés de cette version
+- **Fond spatial 3D** (Three.js) sur toutes les pages : étoiles, nébuleuses, débris qui dérivent, parallaxe à la souris.
+- **Histoire** (`histoire.php`) : texte défilant en perspective 3D, puis **séquence de découverte** : tu voles dans la soute de la station et tes 5 artefacts de départ apparaissent un à un en 3D. Elle s'ouvre automatiquement après l'inscription ; le lien « Histoire » reste dans le menu. Pour changer le texte : modifie les `<p>` dans `histoire.php`.
+- **Reliquaire 3D** (`collection.php`) : les 8 artefacts en anneau 3D rotatif. Glisse pour tourner, clique un artefact pour le placer dans ton système. Les artefacts non débloqués sont des silhouettes sombres (« signal verrouillé »). Un anneau vert marque ceux déjà placés.
+- **Révélation d'artefact** (`resultat.php`) : après une victoire qui débloque un artefact, explosion de particules, ondes de choc et l'artefact surgit en 3D (une fois par combat et par session).
+- **Combat par tours** : 3 actions (attaquer, défendre, combo), puissance à stocker, riposte, IA qui anticipe (voir étape 4).
+- **Arène** : ton image néon en fond, panneaux en perspective, chiffres de dégâts flottants, secousse à l'impact.
+- **Cartes 3D** qui s'inclinent au survol, thème néon en verre, polices Orbitron + Rajdhani.
+- Tes images : `assets/img/arene.jpg` (fond de l'arène), `noyau.jpg` et `cristal.jpg` (accueil + visuels de CORE et GLITCH). Pour remplacer un visuel, garde le même nom de fichier.
+
+## À savoir
+- Le design 3D charge **Three.js** et les **polices Google** depuis Internet. Sans connexion, le site reste jouable (fond dégradé, pas de 3D). Pour un usage 100 % hors ligne : télécharge `three.min.js` (r128) dans `assets/js/` et change la ligne `<script src="https://cdnjs...">` dans `includes/footer.php`.
+- **Un seul fichier de réglages : `includes/config.php`** (dossier du site `base`, base de données, utilisateur, mot de passe). Local XAMPP : valeurs par défaut déjà bonnes. Remplace partout ce que disait l'ancien guide sur `auth.php` / `db.php`.
+- **Mise à jour des bases existantes :** après déploiement de cette version, exécute une fois `sql/maj_combat_serveur.sql` dans phpMyAdmin sur `sassgrid`. Les nouvelles installations ont déjà la colonne requise.
+- Les 3D sont allégées sur mobile (moins d'étoiles) et respectent « réduire les animations ».
+- Scripts SQL : `sql/syntra.sql` (local, crée la base) et `sql/syntra_hebergeur.sql` (sans `CREATE DATABASE`, à importer dans la base fournie par un hébergeur).
+
+---
+
 
 Tout le code est déjà écrit dans ce dossier. Chaque étape ci-dessous te dit **quels fichiers copier**, **comment tester**, **ce que tu dois voir**, et **que faire si ça casse**.
 
 ## 0. Mise en place (5 min)
 
 1. Dézippe `syntra_etapes_2_a_6.zip`.
-2. Copie **le contenu** du dossier `syntra` dans `C:\xampp\htdocs\syntra\` (ne mets pas un `syntra` dans un `syntra`). Fusionne avec ce que tu as déjà.
+2. Copie le dossier du projet dans `C:\xampp\htdocs\SASSGRID\` (le dossier doit contenir directement `index.php`, `includes\` et `assets\`).
 3. XAMPP : Apache et MySQL doivent être **verts**.
-4. Vérifie `includes/db.php` : base `syntra`, utilisateur `root`, mot de passe vide (réglage XAMPP par défaut).
-5. Vérifie dans `includes/auth.php` que `BASE` vaut `/syntra`. Si ton dossier s'appelle autrement, change cette seule ligne.
+4. Vérifie `includes/config.php` : base `sassgrid`, utilisateur `root`, mot de passe vide (réglage XAMPP par défaut) et `base` = `/sassgrid`. Si ton dossier s'appelle autrement, change `base`.
 
 Arborescence finale :
 
 ```
-syntra/
+SASSGRID/
 ├─ index.php  inscription.php  connexion.php  deconnexion.php  profil.php
 ├─ collection.php  combat.php  resultat.php
-├─ api/        sauver_config.php  fin_combat.php
-├─ includes/   db.php  auth.php  header.php  footer.php
+├─ api/        sauver_config.php  action_combat.php  fin_combat.php
+├─ includes/   db.php  auth.php  combat_engine.php  header.php  footer.php
 ├─ assets/css/style.css
 ├─ assets/js/  collection.js  combat.js
 └─ sql/syntra.sql
@@ -38,10 +57,10 @@ Conseil : tu peux tout copier d'un coup, mais **teste étape par étape** dans l
 - `deconnexion.php` vide et détruit la session et le cookie.
 
 **Tests (dans l'ordre)**
-1. Ouvre `http://localhost/syntra/` → page d'accueil sombre.
-2. Va sur « Inscription », crée `testeur1` / `test1@mail.com` / `motdepasse1`. Tu arrives sur le profil : niveau 1, 0 trophée, 0 XP, **5 / 8 artefacts**.
+1. Ouvre `http://localhost/sassgrid/` → page d'accueil avec fond spatial 3D.
+2. Va sur « Inscription », crée `testeur1` / `test1@mail.com` / `motdepasse1`. Tu arrives sur **l'histoire** (texte défilant puis découverte 3D de tes 5 artefacts). Clique « Passer » puis « Entrer dans la station », ouvre ensuite « Profil » : niveau 1, 0 trophée, 0 XP, **5 / 8 artefacts**.
 3. phpMyAdmin : table `utilisateurs` = 1 ligne, mot de passe commence par `$2y$` (haché) ; `inventaire` = 5 lignes ; `configurations` = 1 ligne avec 5 NULL.
-4. Clique « Quitter », puis tape directement `http://localhost/syntra/profil.php` → redirection vers la connexion.
+4. Clique « Quitter », puis tape directement `http://localhost/sassgrid/profil.php` → redirection vers la connexion.
 5. Connecte-toi avec le pseudo, puis déconnecte-toi et reconnecte-toi avec l'e-mail.
 6. Réessaie de t'inscrire avec le même pseudo → message « déjà utilisé ». Essaie un mot de passe de 3 caractères → message d'erreur.
 
@@ -49,9 +68,9 @@ Conseil : tu peux tout copier d'un coup, mais **teste étape par étape** dans l
 | Symptôme | Cause / solution |
 |---|---|
 | `SQLSTATE[HY000] [1049] Unknown database` | Le script SQL de l'étape 1 n'a pas été exécuté. |
-| `SQLSTATE[HY000] [1045] Access denied` | Mot de passe root modifié : adapte `db.php`. |
-| Page sans style | `BASE` incorrect dans `auth.php`, ou `style.css` mal placé. |
-| Redirections vers une page 404 | Le dossier n'est pas `htdocs/syntra`. |
+| `Connexion à la base impossible` | Mauvais réglages dans `includes/config.php` (hôte, base, utilisateur, mot de passe). |
+| Page sans style | `base` incorrect dans `includes/config.php`, ou `style.css` mal placé. |
+| Redirections vers une page 404 | Vérifie que le dossier est `htdocs\SASSGRID` et que `base` vaut `/sassgrid`. |
 | Écran blanc | Active les erreurs : `php.ini` → `display_errors=On`, redémarre Apache. Regarde aussi `C:\xampp\apache\logs\error.log`. |
 
 **Git :** `git add . && git commit -m "Etape 2 : comptes"`
@@ -68,14 +87,14 @@ Conseil : tu peux tout copier d'un coup, mais **teste étape par étape** dans l
 - `sauver_config.php` revérifie **tout côté serveur** : 5 valeurs exactement, entiers ou null, aucun doublon, et chaque artefact est bien dans **ton** inventaire. Même si quelqu'un modifie le JavaScript, il ne peut pas tricher.
 
 **Tests**
-1. Va sur « Collection » : 5 artefacts en couleur, SURGE / ECHO / NOVA grisés.
+1. Va sur « Reliquaire » : l'anneau 3D tourne ; 5 artefacts lumineux, SURGE / ECHO / NOVA en silhouettes sombres. Clique-les dans l'anneau OU dans la grille en dessous : c'est équivalent.
 2. Clique SURGE → message « non débloqué ».
 3. Place CORE, PULSE, BARRIER, GLITCH, MEND dans les 5 emplacements. Clique deux fois CORE → refusé.
 4. Clique « Enregistrer » → « Configuration enregistrée ✔ ».
 5. **Recharge la page (F5)** : la configuration est toujours là. ✅ (test de validation de l'étape)
 6. phpMyAdmin → `configurations` : slot1..slot5 contiennent les `id` des artefacts.
 7. Test de triche (optionnel) : dans la console du navigateur :
-   `fetch('/syntra/api/sauver_config.php',{method:'POST',body:JSON.stringify({slots:[8,8,null,null,null]})}).then(r=>r.json()).then(console.log)`
+   `fetch('/sassgrid/api/sauver_config.php',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':window.SYNTRA.csrf},body:JSON.stringify({slots:[8,8,null,null,null]})}).then(r=>r.json()).then(console.log)`
    → doit répondre une erreur (doublon). Avec `[8,null,null,null,null]` → « Artefact non possédé ».
 
 **Erreurs fréquentes**
@@ -86,62 +105,79 @@ Conseil : tu peux tout copier d'un coup, mais **teste étape par étape** dans l
 
 ---
 
-## Étape 4 – Combat contre l'IA (2 h)
+## Étape 4 – Combat PAR TOURS contre l'IA
 
-**Fichiers :** `combat.php`, `assets/js/combat.js` (et le CSS déjà fourni).
+**Fichiers :** `combat.php`, `includes/combat_engine.php` (règles serveur), `api/action_combat.php` (actions et sauvegarde), `assets/js/moteur.js` (aperçus d'interface), `assets/js/combat.js` (affichage).
+- Le serveur calcule les actions du joueur et de l'IA et conserve l'état du combat. Le navigateur n'envoie que l'action choisie et la version de l'état ; il ne peut pas déclarer une victoire.
+- Recharger la page reprend le combat enregistré. Les actions concurrentes ou répétées avec une ancienne version sont refusées et resynchronisées.
 
-### Comment ça marche
+### Les règles
+- **10 tours chacun**, tu joues en premier. À 0 d'intégrité on perd ; après le tour 10, le plus d'intégrité gagne (**égalité = défaite**).
+- À ton tour tu choisis **une** de 3 actions. Dans les trois cas, **tous tes artefacts s'activent de gauche à droite** (animation en chaîne) : l'ordre de ton système compte toujours.
 
-`combat.php` lit ta configuration, crée une ligne `combats` avec le statut `en_cours` (c'est l'**identifiant de combat** envoyé ensuite au serveur) et passe tout au JS dans `window.COMBAT`.
+| Action | Effet |
+|---|---|
+| ⚔ **Attaquer** | Somme des valeurs d'attaque de tes artefacts × bonus de puissance. Le bouclier adverse absorbe une partie. **NOVA ignore les boucliers.** |
+| 🛡 **Défendre** | Crée un bouclier (somme des valeurs de défense × bonus) qui dure jusqu'à ton prochain tour. Il **renvoie 40 % des dégâts absorbés** à l'attaquant. **MEND** te soigne de 4. |
+| 🔗 **Combo** | Tu n'attaques pas et tu n'as pas de bouclier ce tour-là, mais tu **stockes de la puissance** (jusqu'à 6). La puissance donne **+25 % par point** à ta prochaine attaque **ou** défense, puis retombe à 0. |
 
-`combat.js` est le moteur. À chaque **tick d'une seconde** :
-1. Les deux camps gagnent +1 énergie (max 10, départ 5).
-2. Pour chaque artefact **actif** (non désactivé) : son compteur avance ; quand il atteint son rythme, l'effet se déclenche.
-3. L'IA agit toutes les 5 à 8 s si elle a assez d'énergie (action choisie au hasard).
-4. L'affichage est redessiné, puis on teste la fin.
+Gain d'un combo = (somme des valeurs 🔗 + nombre de raretés différentes dans ton système) ÷ 2, entre 1 et 6. Un système varié (communs + rares + épiques…) charge donc plus vite.
 
-Règles implémentées (section 3.2 de ton guide) :
-- Intégrité 100 chacun. Fin à 0 ou à 180 s : le plus d'intégrité gagne. **Égalité = défaite** (choix de conception, modifiable dans `terminer(joueur.integrite > ia.integrite)`).
-- **CORE** : +25 % de puissance aux voisins gauche/droite (si CORE n'est pas désactivé). Cumulable avec Surcharge (×1,5).
-- **BARRIER** : −15 % de dégâts reçus (plafond 60 %). **NOVA l'ignore.**
-- **GLITCH** : désactive un artefact adverse actif au hasard 3 s (son compteur est gelé pendant ce temps).
-- **ECHO** : rejoue le dernier artefact **actif** de ton camp qui s'est déclenché (jamais lui-même).
-- **Surcharge (3 énergie)** : clique le bouton, puis l'artefact → ×1,5 pendant 5 s.
-- **Réorganisation (2)** : clique le bouton, puis deux emplacements → ils s'échangent (compteurs inclus).
-- **Contre-mesure (4)** : annule le prochain effet adverse **ciblant** ton camp (dégâts ou GLITCH). Un badge 🛡 s'affiche tant qu'elle est active.
-- L'IA joue `PULSE, CORE, SURGE, BARRIER, MEND` (constante `CONFIG_IA`, facile à changer).
-- Les valeurs sont dans `DEFS` et les constantes en haut du fichier : c'est là que tu équilibres à l'étape 6.
+### Les artefacts en mode tours
+| Artefact | ⚔ | 🛡 | 🔗 | Particularité |
+|---|---|---|---|---|
+| CORE | 0 | 0 | 1 | +25 % aux 2 voisins, pour les 3 actions |
+| PULSE | 8 | 2 | 2 | polyvalent |
+| BARRIER | 2 | 8 | 1 | spécialiste défense |
+| GLITCH | 5 | 2 | 2 | en attaque : désactive un artefact adverse à son prochain tour |
+| ECHO | – | – | – | copie les valeurs du voisin de gauche (sinon de droite) |
+| MEND | 2 | 3 | 2 | en défense : +4 PV |
+| SURGE | 16 | 1 | 3 | gros attaquant |
+| NOVA | 24 | 3 | 4 | ignore les boucliers, recharge de 2 tours après un tir |
 
-### Mode test accéléré
-Ajoute `?vitesse=10` à l'URL : `http://localhost/syntra/combat.php?vitesse=10` → le combat va 10 fois plus vite (max 50). Parfait pour tester sans attendre 3 minutes.
+### Le triangle tactique
+**Défense > Attaque** (le bouclier absorbe et riposte) · **Combo > Défense** (la grosse attaque chargée traverse le bouclier) · **Attaque > Combo** (celui qui charge est sans bouclier). L'IA observe ta dernière action et tente de la contrer, avec une part de hasard. Spammer toujours la même action ne marche donc plus.
+
+### Difficulté de l'IA
+Le système de l'IA dépend de ton niveau (fonction `configIA` dans `moteur.js`) : niv. 1 = système de départ, niv. 2-3 = avec SURGE, niv. 4-5 = avec ECHO, niv. 6+ = avec NOVA.
+
+### Ce qu'il faut faire
+1. Copie les fichiers du zip par-dessus ton projet (en particulier `combat.php`, `combat.js`, **le nouveau `moteur.js`**, `style.css`).
+2. Dans phpMyAdmin, onglet SQL de la base `sassgrid`, exécute `sql/maj_descriptions_combat_par_tours.sql` (met à jour les textes des artefacts dans le Reliquaire). Une base neuve utilise déjà les nouveaux textes.
+3. Vide le cache du navigateur (Ctrl+F5).
 
 ### Tests
-1. Remplis ta configuration (étape 3), va sur « Combat ».
-2. Clique **Lancer le combat** : le timer descend, les barres de cooldown de chaque artefact se remplissent, le journal en bas affiche les dégâts.
-3. À 3 s, PULSE inflige 6 dégâts à l'IA (moins si elle a BARRIER actif : 6 × 0,85 ≈ 5).
-4. Attends d'avoir ≥ 3 énergie : clique **Surcharge** (le bouton s'illumine), puis un artefact → il brille ⚡ et affiche `×1.50`.
-5. Place CORE à côté de PULSE : PULSE doit afficher `×1.25`. Utilise **Réorganisation** pour échanger deux artefacts et vois le `×` changer.
-6. Active la **Contre-mesure** et vérifie dans le journal « contre-mesure ! … annulé ».
-7. Laisse finir : fin à 0 intégrité ou 180 s → fenêtre « Victoire/Défaite » → redirection vers `resultat.php` (étape 5).
+1. Va sur « Arène » : bandeau « À VOUS DE JOUER », trois boutons avec un aperçu de leur effet (« ≈ 20 dégâts », « ≈ 16 bouclier · +4 PV », « +6 puissance »).
+2. Clique **Combo** : tes artefacts s'allument un à un (+chiffres), la barre de puissance se remplit. L'IA joue ensuite.
+3. Clique **Attaquer** : les valeurs de la chaîne s'additionnent, le bonus de puissance s'applique, puis la puissance retombe à 0.
+4. Défends-toi quand l'IA a beaucoup de puissance : tu vois « Bouclier : −X (riposte Y) » dans le journal.
+5. Place **CORE** entre deux artefacts : les valeurs de ses voisins sont multipliées par 1,25 (`×1.25 (CORE)`). Compare avec CORE à une extrémité.
+6. Fin : après le tour 10 ou à 0 PV, la fenêtre Victoire/Défaite apparaît puis `resultat.php` (étape 5).
+7. Mode test : `combat.php?vitesse=10` accélère les animations.
 
-**Erreurs fréquentes**
-- *Rien ne démarre* → console F12. Souvent `combat.js` introuvable.
-- *« Système vide »* → configuration non sauvegardée (étape 3).
-- *Boutons d'actions grisés* → normal si l'énergie est insuffisante ou si le combat n'a pas démarré.
+### Équilibrage
+Tous les réglages sont en haut de `assets/js/moteur.js` (objet `P`, table `VAL`, fonction `configIA`). Pour voir l'effet sans jouer à la main, lance dans un terminal : `node tests/simulation.js` (nécessite Node.js ; c'est un simple test d'équilibrage, inutile pour le site). Il simule des milliers de combats avec différentes stratégies et affiche les taux de victoire.
 
-**Git :** `git commit -am "Etape 4 : combat"`
+| Problème | Réglage |
+|---|---|
+| Combats trop courts / longs | `MAX_TOURS`, valeurs `atk` dans `VAL` |
+| Le combo est trop fort / trop faible | `BONUS_PAR_POINT`, `STOCK_MAX` |
+| Défendre est trop fort | `RIPOSTE`, `EFFICACITE_BOUCLIER` |
+| L'IA est trop facile | `IA_LECTURE` (plus haut = contre mieux), `configIA` |
+
+**Git :** `git commit -am "Etape 4 : combat par tours"`
 
 ---
 
 ## Étape 5 – Résultats et progression (1 h)
 
-**Fichiers :** `api/fin_combat.php`, `resultat.php`.
+**Fichiers :** `api/action_combat.php`, `api/fin_combat.php` (ancienne API désactivée), `resultat.php`.
 
-**Principe de sécurité central :** le navigateur envoie seulement `{combat_id, resultat}`. Le **serveur** calcule tout :
+**Principe de sécurité central :** le navigateur envoie `{combat_id, version, action}`. Le **serveur** rejoue les tours, choisit les actions de l'IA et enregistre le résultat dans la même transaction :
 - Victoire : +20 trophées, +50 XP, déblocage du premier artefact non possédé dans l'ordre **SURGE → ECHO → NOVA**.
 - Défaite : −10 trophées (jamais sous 0), +15 XP.
 - Niveau = `1 + intdiv(xp, 100)`.
-- Le combat doit exister, t'appartenir et être `en_cours` (verrou `FOR UPDATE` dans une transaction) → impossible de valider deux fois le même combat ou celui d'un autre joueur.
+- Le combat doit exister, t'appartenir et être `en_cours` (verrou `FOR UPDATE` et version attendue) → impossible de modifier le résultat ou de rejouer une action déjà validée.
 - `trophees_gagnes` stocke la **variation réelle** (si tu as 4 trophées et perds, c'est −4, pas −10).
 
 **Tests (test de validation)**
@@ -149,10 +185,10 @@ Ajoute `?vitesse=10` à l'URL : `http://localhost/syntra/combat.php?vitesse=10` 
 2. Fais une victoire (astuce : `?vitesse=20`, ou clique « Abandonner » pour tester une défaite).
 3. Sur `resultat.php` : « Victoire ! +20 trophées, +50 XP, 🎁 SURGE débloqué ».
 4. phpMyAdmin : `utilisateurs` (trophées 20, xp 50) ; `inventaire` (6 lignes) ; `combats` (statut `victoire`, `artefact_debloque` renseigné).
-5. Va sur « Collection » : SURGE est maintenant en couleur.
+5. À l'ouverture de `resultat.php`, la **révélation 3D** de SURGE se joue : clique « Récupérer l'artefact ». Va sur « Reliquaire » : SURGE est maintenant lumineux.
 6. Fais 2 victoires de plus → XP 150 → **niveau 2**. Après 3 victoires au total, tous les artefacts sont débloqués et le message « Tous les artefacts sont déjà débloqués » apparaît.
 7. Abandonne un combat à 0 trophée : les trophées restent à 0, XP +15.
-8. Recharge `resultat.php?id=N` : pas de double gain (le combat n'est plus `en_cours`).
+8. Recharge `resultat.php?id=N` : pas de double gain (les récompenses sont enregistrées avec la fin du combat). Recharge `combat.php` pendant une partie : le même combat reprend.
 
 **Astuce test rapide** : pour tout débloquer d'un coup dans phpMyAdmin :
 ```sql
@@ -174,7 +210,7 @@ DELETE FROM combats WHERE utilisateur_id=1;
 1. Chrome → `F12` → icône « appareil » (ou `Ctrl+Shift+M`) → largeur **375 px**.
 2. Parcours complet : inscription → collection → composition → combat → résultat.
 3. Points à contrôler : pas de défilement horizontal (sauf le tableau, volontairement scrollable) ; les boutons font au moins 44 px ; les 5 emplacements restent lisibles ; la barre d'actions est utilisable au pouce.
-4. Test réel : sur ton téléphone (même Wi-Fi), ouvre `http://IP-DE-TON-PC/syntra/` (obtiens l'IP avec `ipconfig`, autorise Apache dans le pare-feu Windows). Termine **un combat complet** depuis le téléphone.
+4. Test réel : sur ton téléphone (même Wi-Fi), ouvre `http://IP-DE-TON-PC/sassgrid/` (obtiens l'IP avec `ipconfig`, autorise Apache dans le pare-feu Windows). Termine **un combat complet** depuis le téléphone.
 
 Le CSS gère déjà : combat en une colonne (IA au-dessus, toi en dessous), boutons d'action pleine largeur, tableau scrollable.
 
@@ -186,33 +222,25 @@ Le CSS gère déjà : combat en une colonne (IA au-dessus, toi en dessous), bout
 | Mots de passe hachés | inscription/connexion | ✅ `password_hash` / `password_verify` |
 | Pages protégées | `exigerConnexion()` | ✅ profil, collection, combat, résultat, API (401 sinon) |
 | Possession des artefacts | `sauver_config.php` | ✅ vérifiée côté serveur |
-| Gains calculés serveur | `fin_combat.php` | ✅ + verrou anti double validation |
+| Tours, IA et résultat calculés serveur | `combat_engine.php`, `action_combat.php` | ✅ état verrouillé et versionné |
+| Gains calculés serveur | `action_combat.php` | ✅ récompense dans la transaction de fin |
 | Session | login/inscription | ✅ `session_regenerate_id` |
 
-À tester à la main : déconnecte-toi puis ouvre directement `collection.php`, `combat.php`, `resultat.php?id=1` et `api/fin_combat.php` → redirection ou erreur 401. Crée un compte avec le pseudo `<b>x</b>` → refusé (regex). Test XSS e-mail : refusé par `filter_var`.
+À tester à la main : déconnecte-toi puis ouvre directement `collection.php`, `combat.php`, `resultat.php?id=1` et `api/action_combat.php` → redirection ou erreur 401. Crée un compte avec le pseudo `<b>x</b>` → refusé (regex). Test XSS e-mail : refusé par `filter_var`.
 
 Améliorations possibles si tu as le temps (non obligatoires pour le MVP) :
 - Un jeton **CSRF** sur les formulaires.
 - Limiter les tentatives de connexion.
-- Refuser `fin_combat` si le combat a duré moins de ~5 s côté serveur (compare `cree_le` à `NOW()`), et retirer le mode `?vitesse=` avant toute mise en ligne.
+- Ajouter un jeton CSRF explicite pour les actions si le site est exposé sur Internet.
 
 ### 6.3 Équilibrage (20 min)
-Joue 5 à 10 combats avec différentes configurations. Objectifs raisonnables :
-- Un système correct gagne **plus de la moitié** des combats mais pas tous.
-- Un combat dure typiquement **60 à 150 s**.
+Joue 5 à 10 combats avec différentes configurations, et lance `node tests/simulation.js` si Node.js est installé. Objectifs raisonnables :
+- Un système bien placé gagne **plus de la moitié** des combats mais pas tous.
+- Placer CORE au bon endroit doit **visiblement** aider (c'est le cas dans la simulation : ~60 % contre ~44 % mal placé).
+- « Toujours défendre » ne doit jamais gagner, « toujours attaquer » ne doit pas écraser l'IA.
 - Aucun artefact n'est inutile ni obligatoire.
 
-Où régler :
-| Problème | Réglage dans `combat.js` |
-|---|---|
-| L'IA est trop faible/forte | `CONFIG_IA`, `IA_INTERVALLE` |
-| Combats trop courts | baisser `degats` des artefacts (`DEFS`) |
-| BARRIER trop forte | `reduction` ou `REDUC_MAX` |
-| Énergie trop abondante | `ENERGIE_MAX`, `ENERGIE_DEPART`, ou +1/seconde dans `tick()` |
-| Surcharge trop puissante | `SURCHARGE_BONUS`, `SURCHARGE_DUREE` |
-| GLITCH trop fort | `duree` de GLITCH |
-
-Pense à garder les valeurs de la base (`artefacts.puissance`, `description`) cohérentes avec `DEFS` : actuellement l'affichage de la collection lit la base, la logique de combat lit `DEFS`. Si tu changes un chiffre, change-le aux deux endroits (ou mets à jour la description en SQL).
+Tous les réglages sont dans `assets/js/moteur.js` (voir le tableau de l'étape 4). Garde les descriptions de la base (`artefacts.description`) cohérentes avec la table `VAL`.
 
 ### 6.4 Les 9 critères du cahier des charges (section 10)
 Coche chaque case uniquement après l'avoir **vu fonctionner** :
@@ -227,17 +255,15 @@ Coche chaque case uniquement après l'avoir **vu fonctionner** :
 - [ ] La progression est sauvegardée. *(étape 5 : trophées, XP, niveau, collection en base)*
 - [ ] L'interface fonctionne sur ordinateur et smartphone. *(6.1)*
 
-Test précis par artefact (configure ton système puis lance `?vitesse=5`) :
+Test précis par artefact (configure ton système puis joue en `?vitesse=10`) :
 | Artefact | Comment vérifier |
 |---|---|
-| PULSE | −6 à l'IA toutes les 3 s dans le journal |
-| SURGE | −15 toutes les 6 s |
-| NOVA | −30 toutes les 10 s, **même si l'IA a BARRIER actif** |
-| MEND | « +4 » toutes les 4 s, ne dépasse jamais 100 |
-| BARRIER | dégâts reçus un peu plus faibles (6 → 5) |
-| CORE | l'artefact voisin affiche `×1.25` ; s'il est désactivé par GLITCH, le bonus disparaît |
-| GLITCH | un artefact adverse passe en ⛔ 3 s, son compteur est figé |
-| ECHO | « ECHO copie X » dans le journal |
+| PULSE / SURGE / NOVA | leurs ⚔ s'ajoutent dans « Attaquer » ; NOVA ignore le bouclier adverse puis affiche ⏳ recharge |
+| BARRIER / MEND | leurs 🛡 s'ajoutent dans « Défendre » ; MEND soigne de 4 |
+| CORE | les voisins affichent `×1.25 (CORE)` ; s'il est désactivé par GLITCH, le bonus disparaît |
+| GLITCH | après ton attaque, un artefact adverse est ⛔ désactivé à son prochain tour |
+| ECHO | ses valeurs ⚔🛡🔗 sont celles de son voisin de gauche |
+| Combo | la barre de puissance monte ; l'action suivante est plus forte, puis la puissance retombe à 0 |
 
 ### 6.5 Mini documentation (10 min)
 Crée `README.md` à la racine avec : prérequis (XAMPP), installation (copier dans `htdocs`, importer `syntra.sql`), URL de départ, règles du jeu (copie la section 3 de ton guide), limites connues du MVP (pas de multijoueur/Mythique), liste des fichiers. Commit final : `git add . && git commit -m "MVP SYNTRA"` puis `git tag v0.1-mvp`.

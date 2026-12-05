@@ -4,7 +4,7 @@ exigerConnexion();
 $uid = (int)$_SESSION['user_id'];
 $id  = (int)($_GET['id'] ?? 0);
 
-$st = $pdo->prepare("SELECT c.*, a.nom AS artefact_nom
+$st = $pdo->prepare("SELECT c.*, a.nom AS artefact_nom, a.code AS artefact_code, a.rarete AS artefact_rarete, a.description AS artefact_desc
                      FROM combats c LEFT JOIN artefacts a ON a.id = c.artefact_debloque
                      WHERE c.id = ? AND c.utilisateur_id = ? AND c.statut <> 'en_cours'");
 $st->execute([$id, $uid]);
@@ -18,6 +18,14 @@ $st->execute([$uid]);
 $historique = $st->fetchAll();
 
 $titre = 'Résultat';
+$classeBody = 'page-resultat';
+$scripts = [];
+$reveal = null;
+if ($c && $c['artefact_code']) {
+    $scripts = ['reveal.js'];
+    $reveal = ['key' => (int)$c['id'], 'code' => $c['artefact_code'], 'nom' => $c['artefact_nom'],
+               'rarete' => $c['artefact_rarete'], 'desc' => $c['artefact_desc']];
+}
 include __DIR__ . '/includes/header.php';
 ?>
 <?php if ($c): $win = $c['statut'] === 'victoire'; ?>
@@ -60,4 +68,17 @@ include __DIR__ . '/includes/header.php';
   </table>
   </div>
 </section>
+<?php if ($reveal): ?>
+<div id="reveal" class="reveal hidden">
+  <canvas id="reveal-canvas"></canvas>
+  <div class="reveal-txt">
+    <p class="kicker">SIGNAL ARTEFACT DÉCOUVERT</p>
+    <h2><?= h($reveal['nom']) ?></h2>
+    <p class="rv-rar r-<?= h($reveal['rarete']) ?>"><?= h(ucfirst($reveal['rarete'])) ?></p>
+    <p><?= h($reveal['desc']) ?></p>
+    <button id="rv-close" class="btn btn-primary" type="button">Récupérer l'artefact</button>
+  </div>
+</div>
+<script>window.REVEAL = <?= json_encode($reveal, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) ?>;</script>
+<?php endif; ?>
 <?php include __DIR__ . '/includes/footer.php'; ?>

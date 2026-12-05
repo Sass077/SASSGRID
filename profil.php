@@ -19,6 +19,7 @@ $defaites  = (int)($stats['d'] ?? 0);
 $xpDansNiveau = $u['xp'] % 100;
 
 $titre = 'Profil';
+$classeBody = 'page-profil';
 include __DIR__ . '/includes/header.php';
 ?>
 <section class="card">

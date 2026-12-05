@@ -1,315 +1,242 @@
-// assets/js/combat.js — moteur de combat (tout se passe dans le navigateur)
+// combat.js — interface du combat, état et résultats gérés par le serveur
 (function () {
   'use strict';
-  const CFG = window.COMBAT;
-
-  // ====== PARAMÈTRES D'ÉQUILIBRAGE (à ajuster à l'étape 6) ======
-  const DUREE_MAX = 180;
-  const INTEGRITE_MAX = 100;
-  const ENERGIE_MAX = 10, ENERGIE_DEPART = 5;
-  const COUT = { surcharge: 3, reorg: 2, contre: 4 };
-  const SURCHARGE_BONUS = 1.5, SURCHARGE_DUREE = 5;
-  const REDUC_MAX = 0.6;                       // plafond de réduction de dégâts
-  const IA_INTERVALLE = [5, 8];                // secondes entre deux actions de l'IA
-  const CONFIG_IA = ['PULSE', 'CORE', 'SURGE', 'BARRIER', 'MEND'];
-
-  const DEFS = {
-    CORE:    { rarete: 'commun',     type: 'passif', voisins: 0.25 },
-    PULSE:   { rarete: 'commun',     type: 'actif',  rythme: 3,  degats: 6 },
-    BARRIER: { rarete: 'commun',     type: 'passif', reduction: 0.15 },
-    GLITCH:  { rarete: 'rare',       type: 'actif',  rythme: 5,  duree: 3 },
-    ECHO:    { rarete: 'rare',       type: 'actif',  rythme: 4 },
-    MEND:    { rarete: 'epique',     type: 'actif',  rythme: 4,  soin: 4 },
-    SURGE:   { rarete: 'epique',     type: 'actif',  rythme: 6,  degats: 15 },
-    NOVA:    { rarete: 'legendaire', type: 'actif',  rythme: 10, degats: 30, ignoreBarriere: true }
-  };
-
-  // Mode test : ?vitesse=10 accélère le combat ×10 (à retirer / ignorer en production)
-  const params = new URLSearchParams(location.search);
-  const vitesse = Math.min(50, Math.max(1, Number(params.get('vitesse')) || 1));
-
-  // ====== ÉTAT ======
-  function creerCamp(nom, codes) {
-    return {
-      nom: nom, integrite: INTEGRITE_MAX, energie: ENERGIE_DEPART,
-      contre: false, dernier: null,
-      slots: codes.map(c => c ? { code: c, compteur: 0, desactiveJusqua: -1, boostJusqua: -1 } : null)
-    };
-  }
-  const joueur = creerCamp('Vous', CFG.joueur);
-  const ia = creerCamp('IA', CONFIG_IA);
-  let t = 0, demarre = false, fini = false, mode = null, prochaineIA = 0, timerId = null, journal = [];
-
-  // ====== UTILITAIRES ======
+  const CFG = window.COMBAT, M = window.SyntraMoteur;
+  if (!CFG || !M || !CFG.state) return;
+  const P = M.P;
+  const vitesse = Math.min(20, Math.max(1, Number(new URLSearchParams(location.search).get('vitesse')) || 1));
+  const DELAI = 520;
   const $ = id => document.getElementById(id);
-  const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
-  const desactive = s => s.desactiveJusqua >= t;
-  const surcharge = s => s.boostJusqua >= t;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms / vitesse));
+  const NOMS = { atk: 'Attaque', def: 'Défense', combo: 'Combo' };
+  const fmt = x => String(Math.round(x * 10) / 10).replace(/\.0$/, '');
+  const joueur = M.creerCamp(CFG.state.joueur.nom, CFG.state.joueur.slots.map(s => s ? s.code : null));
+  const ia = M.creerCamp(CFG.state.ia.nom, CFG.state.ia.slots.map(s => s ? s.code : null));
+  let tour = 1, actif = 'joueur', version = 0, resultat = null, occupe = false, fini = false, journal = [];
+
+  function synchroniser(etat) {
+    function copier(destination, source) {
+      destination.nom = source.nom;
+      destination.hp = source.hp;
+      destination.stock = source.stock;
+      destination.bouclier = source.bouclier;
+      destination.derniere = source.derniere;
+      destination.slots = source.slots.map(s => s ? {
+        code: s.code, off: !!s.off, cd: Number(s.cd) || 0
+      } : null);
+    }
+    copier(joueur, etat.joueur);
+    copier(ia, etat.ia);
+    tour = etat.tour;
+    actif = etat.active;
+    version = etat.version;
+    resultat = etat.resultat;
+    fini = etat.status !== 'en_cours';
+  }
 
   function log(txt) {
-    journal.unshift('[' + t + 's] ' + txt);
-    if (journal.length > 12) journal.pop();
+    journal.unshift('[T' + tour + '] ' + txt);
+    if (journal.length > 14) journal.pop();
   }
   function hint(txt) { $('hint').textContent = txt; }
+  const cote = c => c === joueur ? 'joueur' : 'ia';
+  const pref = c => c === joueur ? 'j' : 'ia';
 
-  // Multiplicateur de puissance d'un emplacement (CORE voisin + surcharge)
-  function puissance(camp, i) {
-    const s = camp.slots[i];
-    let m = 1;
-    [i - 1, i + 1].forEach(j => {
-      const v = camp.slots[j];
-      if (v && v.code === 'CORE' && !desactive(v)) m += DEFS.CORE.voisins * (surcharge(v) ? SURCHARGE_BONUS : 1);
-    });
-    if (surcharge(s)) m *= SURCHARGE_BONUS;
-    return m;
-  }
-
-  // ====== EFFETS ======
-  function contreMesure(cible, source) {
-    if (cible.contre) {
-      cible.contre = false;
-      log(cible.nom + ' : contre-mesure ! ' + source + ' annulé.');
-      return true;
-    }
-    return false;
-  }
-
-  function infliger(src, dst, base, ignoreBarriere, nomSource) {
-    if (contreMesure(dst, nomSource)) return;
-    let d = base;
-    if (!ignoreBarriere) {
-      const i = dst.slots.findIndex(s => s && s.code === 'BARRIER' && !desactive(s));
-      if (i >= 0) d *= 1 - Math.min(REDUC_MAX, DEFS.BARRIER.reduction * puissance(dst, i));
-    }
-    d = Math.max(1, Math.round(d));
-    dst.integrite = Math.max(0, dst.integrite - d);
-    log(src.nom + ' · ' + nomSource + ' → ' + d + ' dégâts');
-  }
-
-  function appliquer(src, dst, code, m) {
-    const def = DEFS[code];
-    switch (code) {
-      case 'PULSE': case 'SURGE': case 'NOVA':
-        infliger(src, dst, def.degats * m, !!def.ignoreBarriere, code);
-        break;
-      case 'MEND': {
-        const soin = Math.round(def.soin * m);
-        src.integrite = Math.min(INTEGRITE_MAX, src.integrite + soin);
-        log(src.nom + ' · MEND → +' + soin);
-        break;
-      }
-      case 'GLITCH': {
-        if (contreMesure(dst, 'GLITCH')) break;
-        const cibles = [];
-        dst.slots.forEach((s, i) => { if (s && !desactive(s)) cibles.push(i); });
-        if (!cibles.length) break;
-        const i = cibles[rand(0, cibles.length - 1)];
-        dst.slots[i].desactiveJusqua = t + def.duree;
-        log(src.nom + ' · GLITCH désactive ' + dst.slots[i].code + ' (' + def.duree + 's)');
-        break;
-      }
-      case 'ECHO':
-        if (src.dernier) { log(src.nom + ' · ECHO copie ' + src.dernier); appliquer(src, dst, src.dernier, m); }
-        break;
+  function fx(c, texte, cls, gauche) {
+    const side = $('side-' + cote(c));
+    if (!side) return;
+    const sp = document.createElement('span');
+    sp.className = 'fx ' + cls;
+    sp.textContent = texte;
+    sp.style.left = (gauche !== undefined ? gauche : 20 + Math.random() * 60) + '%';
+    side.appendChild(sp);
+    setTimeout(() => sp.remove(), 1300);
+    if (cls === 'dmg') {
+      side.classList.add('hit');
+      setTimeout(() => side.classList.remove('hit'), 350);
     }
   }
 
-  function activer(src, dst, i) {
-    const s = src.slots[i];
-    appliquer(src, dst, s.code, puissance(src, i));
-    if (s.code !== 'ECHO') src.dernier = s.code;
-  }
-
-  // ====== ACTIONS SPÉCIALES ======
-  function actionClick(type) {
-    if (!demarre || fini) return;
-    if (joueur.energie < COUT[type]) { hint('Pas assez d\'énergie (' + COUT[type] + ' requis).'); return; }
-    if (type === 'contre') {
-      if (joueur.contre) { hint('Contre-mesure déjà active.'); return; }
-      joueur.energie -= COUT.contre; joueur.contre = true; mode = null;
-      log('Vous activez une contre-mesure.'); hint('');
-    } else if (mode && mode.type === type) {
-      mode = null; hint('');
-    } else {
-      mode = { type: type, premier: null };
-      hint(type === 'surcharge' ? 'Choisis l\'artefact à surcharger.' : 'Choisis le 1er artefact à échanger.');
+  function flash(c, i, type, value) {
+    const el = $('slots-' + cote(c)).querySelector('.slot-c[data-i="' + i + '"]');
+    if (el) {
+      el.classList.add('flash', 'f-' + type);
+      setTimeout(() => el.classList.remove('flash', 'f-' + type), 480 / vitesse + 120);
     }
-    render();
+    if (value > 0) fx(c, '+' + fmt(value), 'chain f-' + type, (i + .5) * 20);
   }
 
-  function slotClick(i) {
-    if (!mode || fini) return;
-    const s = joueur.slots[i];
-    if (mode.type === 'surcharge') {
-      if (!s) { hint('Emplacement vide.'); return; }
-      if (joueur.energie < COUT.surcharge) { hint('Pas assez d\'énergie.'); mode = null; render(); return; }
-      joueur.energie -= COUT.surcharge;
-      s.boostJusqua = t + SURCHARGE_DUREE;
-      log('Surcharge sur ' + s.code + ' (' + SURCHARGE_DUREE + 's)');
-      mode = null; hint('');
-    } else if (mode.type === 'reorg') {
-      if (mode.premier === null) { mode.premier = i; hint('Choisis le 2e emplacement.'); }
-      else if (mode.premier === i) { mode.premier = null; hint('Choisis le 1er artefact à échanger.'); }
-      else {
-        if (joueur.energie < COUT.reorg) { hint('Pas assez d\'énergie.'); mode = null; render(); return; }
-        const a = mode.premier;
-        [joueur.slots[a], joueur.slots[i]] = [joueur.slots[i], joueur.slots[a]];
-        joueur.energie -= COUT.reorg;
-        log('Réorganisation : #' + (a + 1) + ' ↔ #' + (i + 1));
-        mode = null; hint('');
-      }
-    }
-    render();
-  }
-
-  function iaAgit() {
-    const options = [];
-    if (ia.energie >= COUT.surcharge) options.push('surcharge');
-    if (ia.energie >= COUT.reorg)     options.push('reorg');
-    if (ia.energie >= COUT.contre && !ia.contre) options.push('contre');
-    if (!options.length) return;
-    const choix = options[rand(0, options.length - 1)];
-    const occupes = [];
-    ia.slots.forEach((s, i) => { if (s) occupes.push(i); });
-
-    if (choix === 'surcharge') {
-      const i = occupes[rand(0, occupes.length - 1)];
-      ia.energie -= COUT.surcharge;
-      ia.slots[i].boostJusqua = t + SURCHARGE_DUREE;
-      log('IA · surcharge sur ' + ia.slots[i].code);
-    } else if (choix === 'reorg') {
-      const a = rand(0, 4); let b = rand(0, 4);
-      if (a === b) b = (b + 1) % 5;
-      [ia.slots[a], ia.slots[b]] = [ia.slots[b], ia.slots[a]];
-      ia.energie -= COUT.reorg;
-      log('IA · réorganisation');
-    } else {
-      ia.energie -= COUT.contre; ia.contre = true;
-      log('IA · contre-mesure activée');
-    }
-  }
-
-  // ====== BOUCLE ======
-  function tick() {
-    if (fini) return;
-    t++;
-    joueur.energie = Math.min(ENERGIE_MAX, joueur.energie + 1);
-    ia.energie = Math.min(ENERGIE_MAX, ia.energie + 1);
-
-    [[joueur, ia], [ia, joueur]].forEach(function (paire) {
-      const src = paire[0], dst = paire[1];
-      src.slots.forEach(function (s, i) {
-        if (!s) return;
-        const def = DEFS[s.code];
-        if (def.type !== 'actif' || desactive(s)) return;
-        s.compteur++;
-        if (s.compteur >= def.rythme) { s.compteur = 0; activer(src, dst, i); }
-      });
-    });
-
-    if (t >= prochaineIA) { iaAgit(); prochaineIA = t + rand(IA_INTERVALLE[0], IA_INTERVALLE[1]); }
-
-    render();
-    if (joueur.integrite <= 0 || ia.integrite <= 0 || t >= DUREE_MAX) {
-      // Le plus d'intégrité gagne ; égalité = défaite
-      terminer(joueur.integrite > ia.integrite);
-    }
-  }
-
-  // ====== AFFICHAGE ======
-  function htmlSlots(camp, estJoueur) {
-    return camp.slots.map(function (s, i) {
+  function htmlSlots(c) {
+    return c.slots.map(function (s, i) {
       if (!s) return '<div class="slot-c vide" data-i="' + i + '"><em>Vide</em></div>';
-      const def = DEFS[s.code];
-      let etat = '', cls = 'slot-c r-' + def.rarete;
-      if (desactive(s)) { cls += ' off'; etat = '⛔ ' + (s.desactiveJusqua - t + 1) + 's'; }
-      else if (surcharge(s)) { cls += ' boost'; etat = '⚡ ' + (s.boostJusqua - t + 1) + 's'; }
-      if (estJoueur && mode) cls += ' cible';
-      if (estJoueur && mode && mode.premier === i) cls += ' premier';
-      const pct = def.type === 'actif' ? Math.round(100 * s.compteur / def.rythme) : 100;
-      const mult = puissance(camp, i);
-      const info = def.type === 'passif' ? 'passif' : (def.rythme - s.compteur) + 's';
-      return '<div class="' + cls + '" data-i="' + i + '">'
-           + '<strong>' + s.code + '</strong>'
-           + '<div class="mini"><span style="width:' + pct + '%"></span></div>'
-           + '<small>' + info + (mult > 1.001 ? ' · ×' + mult.toFixed(2) : '') + '</small>'
+      const rarete = M.RARETE[s.code];
+      let cls = 'slot-c r-' + rarete, etat = '';
+      if (s.off) { cls += ' off'; etat = '⛔ désactivé'; }
+      else if (s.code === 'NOVA' && s.cd > 0) { etat = '⏳ recharge ' + s.cd; }
+      const atk = fmt(M.valeur(c, i, 'atk'));
+      const def = fmt(M.valeur(c, i, 'def'));
+      const combo = fmt(M.valeur(c, i, 'combo'));
+      const multiplicateur = M.mult(c, i);
+      return '<div class="' + cls + '" data-i="' + i + '"><strong>' + s.code + '</strong>'
+           + '<span class="vals"><b class="va">⚔' + atk + '</b><b class="vd">🛡' + def + '</b><b class="vc">🔗' + combo + '</b></span>'
+           + '<small>' + (multiplicateur > 1.001 ? '×' + multiplicateur.toFixed(2) + ' (CORE)' : '&nbsp;') + '</small>'
            + '<small class="etat">' + etat + '</small></div>';
     }).join('');
   }
 
   function render() {
-    $('timer').textContent = Math.max(0, DUREE_MAX - t);
-    [['j', joueur], ['ia', ia]].forEach(function (p) {
-      const k = p[0], c = p[1];
-      $(k + '-int').style.width = c.integrite + '%';
-      $(k + '-int-txt').textContent = c.integrite;
-      $(k + '-en').style.width = (c.energie * 10) + '%';
-      $(k + '-en-txt').textContent = c.energie;
-      $(k + '-contre').classList.toggle('hidden', !c.contre);
+    $('tour').textContent = 'Tour ' + Math.min(tour, P.MAX_TOURS) + ' / ' + P.MAX_TOURS;
+    $('banniere').textContent = fini ? 'Combat terminé' : 'À VOUS DE JOUER';
+    $('banniere').className = 'banniere ' + (actif === 'joueur' ? 'b-j' : 'b-ia');
+    $('side-joueur').classList.toggle('actif', actif === 'joueur' && !fini);
+    $('side-ia').classList.toggle('actif', actif === 'ia' && !fini);
+    [joueur, ia].forEach(function (camp) {
+      const k = pref(camp);
+      $(k + '-int').style.width = camp.hp + '%';
+      $(k + '-int-txt').textContent = camp.hp;
+      $(k + '-en').style.width = (camp.stock / P.STOCK_MAX * 100) + '%';
+      $(k + '-en-txt').textContent = camp.stock + '/' + P.STOCK_MAX
+        + (camp.stock ? ' (+' + Math.round(camp.stock * P.BONUS_PAR_POINT * 100) + ' %)' : '');
+      const shield = $(k + '-sh');
+      shield.textContent = '🛡 ' + Math.round(camp.bouclier);
+      shield.classList.toggle('hidden', camp.bouclier <= 0);
     });
-    $('slots-joueur').innerHTML = htmlSlots(joueur, true);
-    $('slots-ia').innerHTML = htmlSlots(ia, false);
-    $('act-surcharge').classList.toggle('actif', !!mode && mode.type === 'surcharge');
-    $('act-reorg').classList.toggle('actif', !!mode && mode.type === 'reorg');
-    ['surcharge', 'reorg', 'contre'].forEach(function (k) {
-      $('act-' + k).disabled = !demarre || fini || joueur.energie < COUT[k];
-    });
-    $('log').innerHTML = journal.map(l => '<li>' + l.replace(/</g, '&lt;') + '</li>').join('');
+    $('slots-joueur').innerHTML = htmlSlots(joueur);
+    $('slots-ia').innerHTML = htmlSlots(ia);
+
+    const atk = M.calcul(joueur, 'atk');
+    const def = M.calcul(joueur, 'def');
+    const combo = M.calcul(joueur, 'combo');
+    $('pv-atk').textContent = '≈ ' + Math.round(atk.normal + atk.nova) + ' dégâts';
+    $('pv-def').textContent = '≈ ' + Math.round(def.shield) + ' bouclier'
+      + (def.soin > 0 ? ' · +' + Math.round(def.soin) + ' PV' : '');
+    $('pv-combo').textContent = '+' + (Math.min(P.STOCK_MAX, joueur.stock + combo.gain) - joueur.stock) + ' puissance';
+
+    const libre = actif === 'joueur' && !occupe && !fini;
+    ['atk', 'def', 'combo'].forEach(type => { $('act-' + type).disabled = !libre; });
+    $('btn-abandon').disabled = fini || occupe;
+    $('log').innerHTML = journal.map(text => '<li>' + text.replace(/</g, '&lt;') + '</li>').join('');
   }
 
-  // ====== FIN DE COMBAT ======
-  async function envoyerResultat(victoire) {
-    const ov = $('overlay');
-    $('ov-titre').textContent = victoire ? '🏆 Victoire !' : '💀 Défaite';
-    $('ov-txt').textContent = 'Enregistrement du résultat…';
-    $('ov-retry').classList.add('hidden');
-    ov.classList.remove('hidden');
-    try {
-      const r = await fetch(CFG.urlFin, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ combat_id: CFG.id, resultat: victoire ? 'victoire' : 'defaite' })
-      });
-      const j = await r.json();
-      if (j.ok) { location.href = CFG.urlRes + '?id=' + CFG.id; return; }
-      $('ov-txt').textContent = j.erreur || 'Erreur serveur.';
-    } catch (e) {
-      $('ov-txt').textContent = 'Erreur réseau.';
+  async function montrerEvenements(events) {
+    for (const event of events) {
+      if (event.actor === 'system') {
+        log(event.message);
+        continue;
+      }
+      const camp = event.actor === 'joueur' ? joueur : ia;
+      const adv = camp === joueur ? ia : joueur;
+      const action = event.action;
+      const outcome = event.outcome;
+      if (event.bouclierDissipe) log('Le bouclier de l’IA se dissipe');
+      log(camp.nom + ' → ' + NOMS[action].toUpperCase());
+      for (const p of outcome.ch) {
+        flash(camp, p.i, action, p.v);
+        await sleep(DELAI);
+      }
+
+      if (action === 'atk') {
+        if (outcome.absorbe > 0) {
+          log('Bouclier : −' + outcome.absorbe + ' (riposte ' + outcome.riposte + ')');
+          fx(adv, '🛡 −' + outcome.absorbe, 'block');
+        }
+        log(outcome.degats + ' dégâts' + (outcome.glitch ? ' · GLITCH désactive ' + outcome.glitch : ''));
+        if (outcome.degats > 0) fx(adv, '-' + outcome.degats, 'dmg');
+        if (outcome.riposte > 0) fx(camp, '-' + outcome.riposte + ' riposte', 'dmg');
+        if (outcome.glitch) fx(adv, '⛔ ' + outcome.glitch, 'glitch');
+      } else if (action === 'def') {
+        log('Bouclier ' + outcome.bouclier + (outcome.soin ? ' · +' + outcome.soin + ' PV' : ''));
+        fx(camp, '🛡 ' + outcome.bouclier, 'block');
+        if (outcome.soin) fx(camp, '+' + outcome.soin, 'heal');
+      } else {
+        log('Puissance +' + outcome.gain);
+        fx(camp, '🔗 +' + outcome.gain, 'combo');
+      }
     }
-    $('ov-retry').classList.remove('hidden');
-    $('ov-retry').onclick = function () { envoyerResultat(victoire); };
   }
 
-  function terminer(victoire) {
-    if (fini) return;
-    fini = true;
-    clearInterval(timerId);
-    render();
-    envoyerResultat(victoire);
+  function allerAuResultat() {
+    $('ov-titre').textContent = resultat === 'victoire' ? '🏆 Victoire !' : '💀 Défaite';
+    $('ov-txt').textContent = 'Résultat enregistré par le serveur.';
+    $('ov-retry').classList.add('hidden');
+    $('overlay').classList.remove('hidden');
+    setTimeout(() => { location.href = CFG.urlRes + '?id=' + CFG.id; }, 700);
   }
 
-  // ====== DÉMARRAGE ======
-  $('btn-start').addEventListener('click', function () {
-    if (demarre) return;
-    demarre = true;
-    this.disabled = true;
-    $('btn-abandon').disabled = false;
-    prochaineIA = rand(IA_INTERVALLE[0], IA_INTERVALLE[1]);
-    hint('Combat en cours. Utilise les actions spéciales avec ton énergie.');
-    log('Le combat commence !');
+  async function resynchroniser(versionAvant) {
+    const url = CFG.urlAction + '?combat_id=' + encodeURIComponent(CFG.id);
+    const response = await fetch(url, { headers: { Accept: 'application/json' } });
+    const payload = await response.json();
+    if (!response.ok || !payload.ok || !payload.state) throw new Error('Synchronisation impossible.');
+    synchroniser(payload.state);
+    if (payload.finished) {
+      allerAuResultat();
+      return;
+    }
+    hint(payload.state.version > versionAvant
+      ? 'Action enregistrée; état resynchronisé avec le serveur.'
+      : 'État resynchronisé. Réessaie ton action.');
+  }
+
+  async function jouer(action) {
+    if (actif !== 'joueur' || occupe || fini) return;
+    const versionAvant = version;
+    occupe = true;
     render();
-    timerId = setInterval(tick, 1000 / vitesse);
+    hint(action === 'abandon' ? 'Abandon en cours…' : 'Le serveur résout le tour…');
+
+    try {
+      const response = await fetch(CFG.urlAction, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-Token': CFG.csrf
+        },
+        body: JSON.stringify({ combat_id: CFG.id, version: version, action: action })
+      });
+      const payload = await response.json();
+      if (!response.ok || !payload.ok) {
+        if (payload.state) synchroniser(payload.state);
+        if (payload.finished || payload.status === 'victoire' || payload.status === 'defaite') {
+          allerAuResultat();
+          return;
+        }
+        hint(payload.erreur || 'Action refusée par le serveur.');
+        return;
+      }
+
+      await montrerEvenements(payload.events || []);
+      synchroniser(payload.state);
+      if (payload.finished) {
+        log(payload.status === 'victoire' ? 'VICTOIRE' : 'DÉFAITE'
+          + (joueur.hp === ia.hp ? ' (égalité)' : ''));
+        render();
+        allerAuResultat();
+        return;
+      }
+      hint('À vous : attaquer, défendre ou préparer un combo ?');
+    } catch (e) {
+      try {
+        await resynchroniser(versionAvant);
+      } catch (syncError) {
+        hint('Erreur réseau. Recharge la page pour reprendre le combat enregistré.');
+      }
+    } finally {
+      occupe = false;
+      render();
+    }
+  }
+
+  [['atk', 'act-atk'], ['def', 'act-def'], ['combo', 'act-combo']].forEach(function (pair) {
+    $(pair[1]).addEventListener('click', () => jouer(pair[0]));
   });
   $('btn-abandon').addEventListener('click', function () {
-    if (demarre && !fini && confirm('Abandonner = défaite. Continuer ?')) terminer(false);
-  });
-  $('act-surcharge').addEventListener('click', () => actionClick('surcharge'));
-  $('act-reorg').addEventListener('click', () => actionClick('reorg'));
-  $('act-contre').addEventListener('click', () => actionClick('contre'));
-  $('slots-joueur').addEventListener('click', function (e) {
-    const el = e.target.closest('.slot-c');
-    if (el) slotClick(Number(el.dataset.i));
+    if (!fini && !occupe && confirm('Abandonner = défaite. Continuer ?')) jouer('abandon');
   });
 
+  synchroniser(CFG.state);
+  log('Combat synchronisé avec le serveur. Vous jouez en premier.');
+  hint('À vous : attaquer, défendre ou préparer un combo ?');
   render();
 })();

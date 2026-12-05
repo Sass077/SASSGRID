@@ -11,6 +11,9 @@ function repondre(int $code, array $payload): void {
 
 if (!estConnecte())                          repondre(401, ['ok' => false, 'erreur' => 'Non connecté.']);
 if ($_SERVER['REQUEST_METHOD'] !== 'POST')   repondre(405, ['ok' => false, 'erreur' => 'Méthode interdite.']);
+if (!verifierJetonCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
+    repondre(403, ['ok' => false, 'erreur' => 'Jeton de sécurité invalide.']);
+}
 
 $data  = json_decode(file_get_contents('php://input'), true);
 $slots = $data['slots'] ?? null;

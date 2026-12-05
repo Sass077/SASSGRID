@@ -79,7 +79,7 @@
     try {
       const r = await fetch(D.urlSave, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': D.csrf },
         body: JSON.stringify({ slots })
       });
       const j = await r.json();
